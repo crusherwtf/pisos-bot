@@ -239,8 +239,11 @@ def enviar(texto):
 def buscar_chat_id():
     """Si no hay TELEGRAM_CHAT_ID, lo saca de quien haya pulsado Start en el bot."""
     try:
-        r = requests.get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates", timeout=30)
-        for upd in reversed(r.json().get("result", [])):
+        me = requests.get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getMe", timeout=30).json()
+        print("Bot:", (me.get("result") or {}).get("username"), "| ok:", me.get("ok"), me.get("description", ""))
+        datos = requests.get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates", timeout=30).json()
+        print("getUpdates ok:", datos.get("ok"), "| mensajes:", len(datos.get("result", [])), datos.get("description", ""))
+        for upd in reversed(datos.get("result", [])):
             chat = (upd.get("message") or {}).get("chat") or {}
             if chat.get("type") == "private":
                 return str(chat["id"])
