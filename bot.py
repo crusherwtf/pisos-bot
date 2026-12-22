@@ -176,9 +176,92 @@ def buscar_idealista():
     return pisos, bloqueado
 
 
+# ---------------------- Idealista vía correos de alerta ----------------------
+# Idealista bloquea a los servidores, así que leemos los emails de alerta
+# de la búsqueda guardada "LONZAS ..." que llegan a tu Gmail. Solo se leen
+# (no se marcan como leídos ni se mueven).
+
+GMAIL_USER = os.environ.get("GMAIL_USER", "").strip()
+GMAIL_APP_PASSWORD = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
+ETIQUETA_BUSQUEDA = "LONZAS"
+MUNICIPIOS_OK = re.compile(r"A Coruña|Coruña|Arteixo|Culleredo|Oleiros|Cambre", re.I)
+TIPOS = r"(?:Piso|Ático|Dúplex|Casa|Chalet|Estudio|Apartamento|Loft|Planta baja)"
+
+
+def buscar_idealista_gmail():
+    if not GMAIL_USER or not GMAIL_APP_PASSWORD:
+        print("[idealista-gmail] Sin GMAIL_APP_PASSWORD, me lo salto.")
+        return []
+    import email
+    import imaplib
+    from email.header import decode_header, make_header
+
+    pisos = []
+    try:
+        imap = imaplib.IMAP4_SSL("imap.gmail.com")
+        imap.login(GMAIL_USER, GMAIL_APP_PASSWORD)
+        imap.select('"[Gmail]/All Mail"', readonly=True)
+        consulta = f'from:noresponder@idealista.com subject:{ETIQUETA_BUSQUEDA} newer_than:3d'
+        typ, data = imap.search(None, "X-GM-RAW", f'"{consulta}"')
+        ids = data[0].split() if data and data[0] else []
+        print(f"[idealista-gmail] {len(ids)} correos de alerta recientes")
+        for num in ids[-40:]:
+            typ, msg_data = imap.fetch(num, "(BODY.PEEK[])")
+            msg = email.message_from_bytes(msg_data[0][1])
+            asunto = str(make_header(decode_header(msg.get("Subject", ""))))
+            html_part = None
+            for parte in msg.walk():
+                if parte.get_content_type() == "text/html":
+                    html_part = parte.get_payload(decode=True).decode(parte.get_content_charset() or "utf-8", "ignore")
+                    break
+            if not html_part:
+                continue
+            sopa = BeautifulSoup(html_part, "html.parser")
+            ids_anuncio = []
+            for a in sopa.find_all("a", href=True):
+                m = re.search(r"idealista\.com/inmueble/(\d+)", a["href"])
+                if m and m.group(1) not in ids_anuncio:
+                    ids_anuncio.append(m.group(1))
+            texto = re.sub(r"\s*\|\s*(\|\s*)*", " | ", sopa.get_text("|"))
+            bloques = []
+            for m in re.finditer(TIPOS + r"[^|]{0,15} en ([^|]{3,140})\s*\|\s*([\d.]+)\s*€((?:[^|]*\|){1,4})", texto):
+                resto = [c.strip() for c in m.group(3).split("|") if c.strip()]
+                detalle = " ".join(resto)
+                desc = next((c for c in resto if len(c) > 30), "")
+                bloques.append((m.group(1).strip(), m.group(2), detalle, desc))
+            for i, ident in enumerate(ids_anuncio):
+                zona, precio, detalle, desc = bloques[i] if i < len(bloques) else ("", "", "", "")
+                habs = numero(re.search(r"\d+\s*hab", detalle).group(0)) if re.search(r"\d+\s*hab", detalle) else None
+                m2 = numero(re.search(r"\d+\s*m²", detalle).group(0)) if re.search(r"\d+\s*m²", detalle) else None
+                if zona and not MUNICIPIOS_OK.search(zona):
+                    print(f"[idealista-gmail] Descarto por zona: {zona}")
+                    continue
+                pisos.append({
+                    "id": "idealista-" + ident,
+                    "portal": "Idealista",
+                    "titulo": ("Piso en " + zona) if zona else "Nuevo piso en Idealista",
+                    "zona": "",
+                    "precio": numero(precio),
+                    "habs": habs,
+                    "banos": BANOS_MIN,  # filtrado por la búsqueda guardada
+                    "m2": m2,
+                    "tipo": "",
+                    "descripcion": desc.strip(),
+                    "url": f"https://www.idealista.com/inmueble/{ident}/",
+                    "desde_alerta": True,
+                })
+        imap.logout()
+    except Exception as e:
+        print(f"[idealista-gmail] Error: {e}")
+    return pisos
+
+
 # ---------------------------- Filtros y Telegram ----------------------------
 
 def cumple(p):
+    if p.get("desde_alerta"):
+        # Ya viene filtrado por la búsqueda guardada de Idealista
+        return p["precio"] is None or p["precio"] <= PRECIO_MAX
     if p["precio"] is None or p["precio"] > PRECIO_MAX:
         return False
     if p["habs"] is None or p["habs"] < HABITACIONES_MIN:
@@ -190,7 +273,7 @@ def cumple(p):
 
 def formatear(p):
     e = html.escape
-    datos = [f"{p['precio']} €/mes"]
+    datos = [f"{p['precio']} €/mes" if p["precio"] else "precio en el anuncio"]
     if p["habs"]:
         datos.append(f"{p['habs']} hab.")
     if p["banos"]:
@@ -270,6 +353,10 @@ def main():
     candidatos = buscar_pisoscom()
     ide, bloqueado = buscar_idealista()
     candidatos += ide
+    ide_mail = buscar_idealista_gmail()
+    candidatos += ide_mail
+    if ide_mail or (GMAIL_USER and GMAIL_APP_PASSWORD):
+        bloqueado = False  # Idealista ya llega por las alertas de email
 
     buenos = []
     ids_ronda = set()
