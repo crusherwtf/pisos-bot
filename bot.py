@@ -237,6 +237,9 @@ def enviar(texto):
 
 
 def main():
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        print("Aún no están configurados TELEGRAM_TOKEN y TELEGRAM_CHAT_ID en los Secrets. No hago nada.")
+        return
     primera_vez = not ESTADO.exists()
     estado = json.loads(ESTADO.read_text()) if not primera_vez else {"vistos": [], "aviso_idealista": False}
     vistos = set(estado.get("vistos", []))
