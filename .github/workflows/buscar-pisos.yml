@@ -1,0 +1,42 @@
+name: Buscar pisos
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # cada 30 minutos
+  workflow_dispatch:          # botón para lanzarlo a mano
+
+permissions:
+  contents: write
+
+concurrency:
+  group: buscar-pisos
+  cancel-in-progress: false
+
+jobs:
+  buscar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Buscar pisos y avisar por Telegram
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python bot.py
+
+      - name: Guardar pisos ya vistos
+        run: |
+          git config user.name "bot-pisos"
+          git config user.email "bot-pisos@users.noreply.github.com"
+          [ -f vistos.json ] || exit 0
+          git add vistos.json
+          git diff --cached --quiet || git commit -m "Actualizar pisos vistos"
+          git push
