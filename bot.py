@@ -200,7 +200,15 @@ def buscar_idealista_gmail():
     try:
         imap = imaplib.IMAP4_SSL("imap.gmail.com")
         imap.login(GMAIL_USER, GMAIL_APP_PASSWORD)
-        imap.select('"[Gmail]/All Mail"', readonly=True)
+        carpeta = "INBOX"
+        typ, carpetas = imap.list()
+        for linea in carpetas or []:
+            linea = linea.decode(errors="ignore")
+            if "\\All" in linea:
+                carpeta = linea.split(' "/" ')[-1].strip()
+                break
+        typ, _ = imap.select(carpeta, readonly=True)
+        print(f"[idealista-gmail] Carpeta: {carpeta} ({typ})")
         consulta = f'from:noresponder@idealista.com subject:{ETIQUETA_BUSQUEDA} newer_than:3d'
         typ, data = imap.search(None, "X-GM-RAW", f'"{consulta}"')
         ids = data[0].split() if data and data[0] else []
@@ -351,12 +359,13 @@ def main():
     vistos = set(estado.get("vistos", []))
 
     candidatos = buscar_pisoscom()
-    ide, bloqueado = buscar_idealista()
-    candidatos += ide
-    ide_mail = buscar_idealista_gmail()
-    candidatos += ide_mail
-    if ide_mail or (GMAIL_USER and GMAIL_APP_PASSWORD):
-        bloqueado = False  # Idealista ya llega por las alertas de email
+    if GMAIL_USER and GMAIL_APP_PASSWORD:
+        # Idealista llega por las alertas de email (la web bloquea a los servidores)
+        bloqueado = False
+        candidatos += buscar_idealista_gmail()
+    else:
+        ide, bloqueado = buscar_idealista()
+        candidatos += ide
 
     buenos = []
     ids_ronda = set()
