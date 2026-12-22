@@ -236,12 +236,32 @@ def enviar(texto):
     time.sleep(1)
 
 
+def buscar_chat_id():
+    """Si no hay TELEGRAM_CHAT_ID, lo saca de quien haya pulsado Start en el bot."""
+    try:
+        r = requests.get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getUpdates", timeout=30)
+        for upd in reversed(r.json().get("result", [])):
+            chat = (upd.get("message") or {}).get("chat") or {}
+            if chat.get("type") == "private":
+                return str(chat["id"])
+    except Exception as e:
+        print(f"No pude leer getUpdates: {e}")
+    return ""
+
+
 def main():
-    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        print("Aún no están configurados TELEGRAM_TOKEN y TELEGRAM_CHAT_ID en los Secrets. No hago nada.")
+    global TELEGRAM_CHAT_ID
+    if not TELEGRAM_TOKEN:
+        print("Aún no está configurado TELEGRAM_TOKEN en los Secrets. No hago nada.")
         return
     primera_vez = not ESTADO.exists()
     estado = json.loads(ESTADO.read_text()) if not primera_vez else {"vistos": [], "aviso_idealista": False}
+    if not TELEGRAM_CHAT_ID:
+        TELEGRAM_CHAT_ID = estado.get("chat_id") or buscar_chat_id()
+        if not TELEGRAM_CHAT_ID:
+            print("No encuentro tu chat. Abre el bot en Telegram, pulsa Start y vuelve a lanzarlo.")
+            return
+        estado["chat_id"] = TELEGRAM_CHAT_ID
     vistos = set(estado.get("vistos", []))
 
     candidatos = buscar_pisoscom()
